@@ -43,6 +43,8 @@ jobs:
           test -f "_app/opentrader/package.json"
           test -f "_app/opentrader/src/bindings.ts"
           test -d "_app/lightweight-charts-drawing"
+          mkdir -p _app/opentrader/src-tauri
+          echo '{"version":"0.6.13"}' > _app/opentrader/src-tauri/tauri.conf.json
           echo "Unzipped successfully."
 
       - name: Setup Node.js 22
