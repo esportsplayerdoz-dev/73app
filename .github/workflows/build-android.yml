@@ -1,0 +1,95 @@
+name: Build 73 Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-unzip 73-android.zip
+        run: |
+          set -euo pipefail
+          ZIP_FILE=""
+          if [ -f "73-android.zip" ]; then
+            ZIP_FILE="73-android.zip"
+          else
+            ZIP_FILE="$(find . -maxdepth 2 -name '*.zip' | head -n 1 || true)"
+          fi
+          if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: No .zip file found in the repository."
+            exit 1
+          fi
+          echo "Unzipping $ZIP_FILE into _app/ ..."
+          rm -rf _app
+          mkdir -p _app
+          unzip -q -o "$ZIP_FILE" -d _app
+          if [ ! -f "_app/opentrader/package.json" ]; then
+            INNER="$(find _app -maxdepth 3 -name 'package.json' -path '*/opentrader/package.json' | head -n 1 || true)"
+            if [ -n "$INNER" ]; then
+              APP_ROOT="$(dirname "$(dirname "$INNER")")"
+              mv "$APP_ROOT" _app_flat
+              rm -rf _app
+              mv _app_flat _app
+            fi
+          fi
+          test -f "_app/opentrader/package.json"
+          test -f "_app/opentrader/src/bindings.ts"
+          test -d "_app/lightweight-charts-drawing"
+          echo "Unzipped successfully."
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: _app/opentrader/package-lock.json
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Ensure Android SDK 36 is installed
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" > /dev/null || true
+          fi
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install web & Capacitor dependencies
+        working-directory: _app/opentrader
+        run: npm ci --no-audit --no-fund
+
+      - name: Build 73 web bundle
+        working-directory: _app/opentrader
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: npm run build:web
+
+      - name: Sync web assets to Capacitor Android project
+        working-directory: _app/opentrader
+        run: npx cap sync android
+
+      - name: Build debug APK
+        working-directory: _app/opentrader/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload 73 APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 73-android-apk
+          path: _app/opentrader/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
